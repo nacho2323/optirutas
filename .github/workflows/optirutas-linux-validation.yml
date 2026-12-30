@@ -1,0 +1,84 @@
+name: OptiRutas Linux validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      API: optirutas-api
+      DB: optirutas-postgres
+      NET: optirutas-validation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build Linux amd64
+        run: |
+          docker build --platform linux/amd64 -f Dockerfile.api -t optirutas:validation .
+          test "$(docker image inspect optirutas:validation --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+
+      - name: Start isolated PostgreSQL 16
+        run: |
+          docker pull postgres:16-alpine
+          docker network create --internal "$NET"
+          docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qa -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=qa postgres:16-alpine
+          timeout 45 bash -c 'until docker exec "$DB" pg_isready -U qa -d qa; do sleep 1; done'
+          {
+            echo 'DATABASE_URL=postgresql://qa:fixture-only@optirutas-postgres/qa'
+            echo 'DATABASE_URL_DIRECT=postgresql://qa:fixture-only@optirutas-postgres/qa'
+            echo 'FRONTEND_URL=https://portfolio.example.org'
+            echo "JWT_SECRET_KEY=$(openssl rand -hex 48)"
+            echo 'OSRM_BASE_URL=https://osrm.example.org'
+            echo 'GEOCODING_PROVIDER=geoapify'
+            echo 'GEOAPIFY_API_KEY=fixture-only'
+            echo 'SOLVER_TIME_LIMIT_SEGUNDOS=5'
+          } > "$RUNNER_TEMP/optirutas.env"
+          chmod 600 "$RUNNER_TEMP/optirutas.env"
+
+      - name: Migrate and start FastAPI with provider mocks
+        run: |
+          docker run --rm --network "$NET" --cpus 1 --memory 512m --memory-swap 512m             --env-file "$RUNNER_TEMP/optirutas.env" optirutas:validation             sh -ec 'alembic upgrade head && alembic current && alembic check'
+          docker run -d --name "$API" --network "$NET" --cpus 1 --memory 512m --memory-swap 512m             --env-file "$RUNNER_TEMP/optirutas.env"             --mount "type=bind,src=$PWD/scripts,dst=/app/scripts,readonly"             optirutas:validation python /app/scripts/validar_linux.py servidor
+          timeout 45 bash -c 'until docker exec "$API" python -c "from urllib.request import urlopen; urlopen(\"http://127.0.0.1:8000/api/v1/salud\", timeout=2)" 2>/dev/null; do sleep 1; done'
+
+      - name: Test API and measure four optimization sizes
+        run: |
+          set -euo pipefail
+          mkdir -p validation
+          docker exec "$API" python /app/scripts/validar_linux.py cliente
+          docker exec "$API" python /app/scripts/medir_solver.py | tee validation/solver.jsonl
+
+      - name: Collect memory, CPU and OOM diagnostics
+        if: always()
+        run: |
+          mkdir -p validation
+          if docker inspect "$API" >/dev/null 2>&1; then
+            docker inspect "$API" --format 'running={{.State.Running}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} memory={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}}' | tee validation/container.txt
+            if [ "$(docker inspect "$API" --format '{{.State.Running}}')" = true ]; then
+              docker exec "$API" sh -ec 'cd /sys/fs/cgroup; for f in memory.max memory.peak memory.events cpu.max cpu.stat; do echo "$f"; cat "$f"; done' | tee validation/cgroup.txt
+              awk '$1=="oom" || $1=="oom_kill" {if ($2>0) exit 1}' validation/cgroup.txt
+            fi
+            test "$(docker inspect "$API" --format '{{.State.Running}} {{.State.OOMKilled}}')" = 'true false'
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optirutas-linux-validation
+          path: validation/
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f "$API" "$DB" 2>/dev/null || true
+          docker network rm "$NET" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/optirutas.env"

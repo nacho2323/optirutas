@@ -1,0 +1,23 @@
+vrp_env/
+__pycache__/
+.venv/
+.env
+node_modules/
+frontend/dist/
+*.pyc
+
+# Datos preparados de OSRM (scripts/preparar_osrm.py): pesados y regenerables
+data/osrm/
+
+.env.*
+!.env.example
+.vercel/
+
+# Local database exports and logs
+*.dump
+*.backup
+*.sqlite*
+*.log
+
+/_publicacion/
+/PUBLICACION.archivos.txt
