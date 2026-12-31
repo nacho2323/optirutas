@@ -7,7 +7,7 @@ Base revisada [UDA-Proyectos, e1818e6](https://github.com/UDA-Proyectos/Optimiza
 - El navegador carga la PWA React 19, TypeScript, Tailwind 4, Leaflet y Vite 8 desde Vercel. BrowserRouter requiere devolver index.html en rutas como /registro/google.
 - El cliente y el inicio OAuth usan /api/v1 en el mismo origen. [Vercel](https://vercel.com/docs/rewrites) reenvía /api/* a FastAPI sin redirigir el navegador. La sesión JWT sigue en cookie HttpOnly, Secure en producción, SameSite=Lax, sin Domain. El service worker y las cachés compartidas deben excluir la API.
 - Railway ejecuta Python 3.12, FastAPI, SQLAlchemy con psycopg y Google OR-Tools sobre un contenedor persistente. El punto de entrada es main:app. La API cubre autenticación, empresas, depósitos, clientes, incidencias, entregas, geocodificación, planificación y seguimiento. El motor en routing/ no cambia.
-- PostgreSQL 16 administrado con copias de seguridad. OSRM calcula matrices y geometrías. Nominatim resuelve direcciones. Siguen utilizándose teselas de OpenStreetMap, Google Fonts y enlaces a Google Maps. Google OAuth es opcional.
+- PostgreSQL 16 administrado con copias de seguridad. OSRM calcula matrices y geometrías. Geoapify resuelve direcciones en la demo. Nominatim queda como opción para instancias compatibles. Siguen utilizándose teselas de OpenStreetMap, Google Fonts y enlaces a Google Maps. Google OAuth es opcional.
 - El Dockerfile original compila también React y ejecuta migraciones al arrancar. Se conserva para el modo integrado. Railway usa Dockerfile.api, que solo empaqueta el backend. docker-compose.yml sirve para PostgreSQL y OSRM local opcional.
 - FastAPI podría adaptarse a Functions. Las [restricciones de tamaño, duración y concurrencia](https://vercel.com/docs/functions/limitations), las dependencias nativas y el costo de iniciar el solver justifican mantener el contenedor. No se midió un paquete de Functions. PostgreSQL y la instancia de OSRM con datos persistentes seguirían requiriendo servicios aparte.
 
@@ -39,7 +39,7 @@ Usá la raíz del repositorio y railway.json. Comprobá que detecte Dockerfile.a
 | GEOAPIFY_DAILY_LIMIT | Optativa y pública. 1200 intentos diarios por defecto |
 | OSRM_PUBLIC_DEMO | Obligatoria para OSRM público. true |
 | JWT_SECRET_KEY | Secreto aleatorio exclusivo de este entorno, generado en privado y guardado en Railway |
-| JWT_ALGORITHM / JWT_EXPIRE_MINUTES | HS256 y 10080 por defecto. Ajustar vigencia según política |
+| JWT_ALGORITHM / JWT_EXPIRE_MINUTES | HS256. Configurar 60 minutos para la demo (el valor predeterminado en código es 10080). |
 | OSRM_BASE_URL / NOMINATIM_BASE_URL | Para la demo OSRM_BASE_URL=https://router.project-osrm.org. NOMINATIM_BASE_URL solo aplica cuando el proveedor es nominatim. |
 | SOLVER_TIME_LIMIT_SEGUNDOS | 5 por defecto |
 | GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET | Ambos o ninguno |
@@ -137,11 +137,11 @@ Se verificaron cobertura, no duplicación y capacidad. En las mediciones anterio
 
 - EJECUTADA. Suite completa con pytest y bloqueo de red externa, 234 aprobadas (226 originales y 8 de producción), 4 advertencias. Tras los últimos cambios, la regresión focalizada con python scripts/pruebas_locales.py -q tests/test_produccion.py tests/test_demo_gratuita.py tests/test_osrm_client.py pasó 29 pruebas, incluidas 14 nuevas. Esta segunda corrida se solapa con la primera.
 
-## Primera publicacion personal y validacion Linux
+## Historial de la primera publicación personal y validación Linux
 
 La autorizacion para publicar esta copia fue confirmada por su responsable. El README conserva el enlace al proyecto original y a SEDICI y acredita a los cinco autores. La exportacion inicial conserva los archivos de autoria y atribucion, y crea un historial Git independiente. El repositorio de trabajo conserva sus remotos e historial.
 
-Desde la raiz de la copia, ejecutar en PowerShell:
+Comandos históricos del primer push. El repositorio ya existe y no hace falta repetirlos.
 
 ```powershell
 .venv/Scripts/python.exe scripts/preparar_publicacion.py
@@ -164,4 +164,20 @@ En GitHub, tras el primer push autorizado a la rama por defecto, abrir **Actions
 
 La red interna de Docker impide acceso de los contenedores a los proveedores. Los mocks devuelven datos ficticios en memoria y el benchmark llama a OR-Tools directamente con matrices sinteticas para 10, 50, 100 y 200 clientes, en tres corridas por tamano. Se distingue de la prueba de una ruta chica por la API. Descargar el artefacto optirutas-linux-validation con tiempos, picos de memoria del proceso, contadores CPU y OOM del cgroup y estado del contenedor. El pico del cgroup incluye el servidor y los procesos de prueba. No publicar la demo hasta que el workflow termine correctamente.
 
-El optimizador legado POST /api/v1/optimizar sigue siendo anonimo, con limite global de frecuencia y cupo de una optimizacion. El flujo de rutas POST /api/v1/rutas/optimizar requiere sesion y permiso de planificacion. CORS no evita el consumo directo de la API publica. Revisar si se quiere restringir el endpoint legado antes de habilitar acceso abierto.
+En producción, POST `/api/v1/optimizar` y POST `/api/v1/rutas/optimizar` requieren sesión y permiso de planificación. El legado comprueba el permiso antes de aplicar su límite global de frecuencia o tomar el cupo del solver. En desarrollo conserva el uso anónimo. CORS por sí solo no sustituye la autenticación.
+
+
+## Estado verificado para el próximo despliegue
+
+Validación local del cambio de acceso al optimizador legado: 31 pruebas focalizadas de producción, límites de la demo y cliente OSRM aprobadas con red externa bloqueada. Se excluyó la prueba de cookies y CORS que requiere PostgreSQL local. Alembic reportó una sola revisión final, `fca810de210a`. Quedan pendientes la aplicación de migraciones en Neon y las pruebas desde los dominios definitivos.
+
+La rama main de nacho2323/optirutas apunta a 3e91885. Las dos corridas de Actions pasaron en Linux amd64 con 512 MiB y 1 vCPU. La primera consumió 176,8 MiB de pico y la segunda 176,6 MiB. Ambas tuvieron cero OOM y 12 soluciones completas con matrices sintéticas. En la primera aparecía la advertencia de Node.js 20. La segunda usó 3e91885, checkout v7.0.1 y upload-artifact v7.0.2, fijados por SHA. Su job tiene cero anotaciones. [Primera corrida](https://github.com/nacho2323/optirutas/actions/runs/52790529086) · [Segunda corrida](https://github.com/nacho2323/optirutas/actions/runs/52895442685).
+
+### Orden operativo
+
+1. En Neon, crear una cuenta Free sin agregar tarjeta. En New Project elegir PostgreSQL 16 y una región cercana a la API. Usar la base vacía creada con el proyecto, o crear una nueva base en la rama de producción. En Connect seleccionar esa rama, base y rol con permisos de migración. Copiar la URI con Connection pooling activado a DATABASE_URL y, con el selector desactivado, copiar la URI directa a DATABASE_URL_DIRECT. Verificar que coincidan base y endpoint y conservar los parámetros de Neon, incluido sslmode=require. Revisar compute, storage y egreso en el panel Usage antes y después de la prueba.
+2. Crear un proyecto Geoapify Free dedicado a la demo. Guardar GEOAPIFY_API_KEY solo en Railway. Verificar que el plan siga en Free y el contador local corte a 1200 intentos diarios o menos.
+3. Crear o reservar el proyecto personal en Vercel Hobby y acordar su hostname definitivo. Si el panel combina importar y desplegar, postergar ese último paso hasta tener el backend. En Railway usar un proyecto Free y conectar el repositorio personal, rama main, con raíz / y configuración railway.json. Verificar que el servicio use Dockerfile.api, una réplica, un worker y PORT de Railway. Configurar la tabla de variables antes de promover el servicio y generar el dominio HTTPS incluido. Si el primer intento se dispara sin variables, completar la configuración antes de reintentar. Si la cuenta está en Trial limitado, comprobar el acceso saliente y la transición a Free sin tarjeta.
+4. En Railway confirmar que el paso previo ejecuta alembic upgrade head con la URI directa y que /api/v1/salud responde 200. Verificar la base con alembic current y una operación autenticada sobre datos ficticios. El health check no mide conectividad a Neon. Revisar memoria y CPU en Metrics, créditos en Usage y latencia después de suspender Railway y Neon.
+5. En Vercel configurar frontend, Vite, Node 22, npm ci, npm run build, dist y BACKEND_ORIGIN con el origen HTTPS de Railway. Publicar solo cuando FRONTEND_URL coincida con el hostname de producción de Vercel. Verificar el proxy con /api/v1/salud, la recarga de /login y el flujo de sesión HTTPS desde el dominio de Vercel.
+6. Antes de enlazar el portfolio, verificar logout, persistencia después de un reinicio, aislamiento de dos cuentas, PWA y carga manual sin Geoapify. Probar OSRM solo con una ruta pequeña y ubicaciones ficticias. Validar que ninguna cuenta tenga tarjeta, upgrade ni extras facturables.

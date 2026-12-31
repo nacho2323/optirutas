@@ -1,18 +1,34 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
 
 from api.capacidad import turno_solver
+from api.dependencies import get_db, obtener_usuario_actual, requiere_planificador
 from api.schemas import PeticionRutas
+from core.config import settings
 from routing.solver import resolver_ruteo
+from services.limites import LimiteVentana
 from services.osrm_client import obtener_matriz_osrm
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Ruteo"])
+_limite_optimizacion = LimiteVentana(30, 60)
 
 
-@router.post("/api/v1/optimizar", dependencies=[Depends(turno_solver)])
+def proteger_optimizador_legado(request: Request, db: Session = Depends(get_db)) -> None:
+    if settings.entorno != "produccion":
+        return
+    requiere_planificador(obtener_usuario_actual(request, db))
+    if not _limite_optimizacion.permitir("global"):
+        raise HTTPException(status_code=429, headers={"Retry-After": "60"})
+
+
+@router.post(
+    "/api/v1/optimizar",
+    dependencies=[Depends(proteger_optimizador_legado), Depends(turno_solver)],
+)
 def optimizar_rutas(datos_dia: PeticionRutas):
 
     if not datos_dia.clientes or not datos_dia.vehiculos:

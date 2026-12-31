@@ -1,10 +1,16 @@
 from secrets import token_urlsafe
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from api.capacidad import turno_solver
+from api.dependencies import get_db
 from core.config import Settings, settings
+from core.seguridad import crear_token_acceso
+from db.modelos import RolUsuario
 from main import app
 from tests.conftest import payload_chofer
 
@@ -41,6 +47,37 @@ def test_origen_y_callback():
     config = produccion()
     assert config.google_redirect_uri == "https://demo.example.org/api/v1/auth/google/callback"
     assert config.database_url.startswith("postgresql+psycopg://")
+
+
+def test_optimizador_legado_anonimo_no_consume_cupo(monkeypatch):
+    monkeypatch.setattr(settings, "entorno", "produccion")
+
+    def acceso_inesperado(*args):
+        pytest.fail("Una solicitud anónima no debe usar el cupo ni el solver")
+
+    monkeypatch.setattr("services.limites.LimiteVentana.permitir", acceso_inesperado)
+    monkeypatch.setitem(app.dependency_overrides, turno_solver, acceso_inesperado)
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: None)
+
+    with TestClient(app) as https:
+        respuesta = https.post("/api/v1/optimizar", json={})
+    assert respuesta.status_code == 401
+
+
+@pytest.mark.parametrize("con_empresa, estado", [(True, 403), (False, 422)])
+def test_optimizador_legado_respeta_permiso_de_planificacion(monkeypatch, con_empresa, estado):
+    monkeypatch.setattr(settings, "entorno", "produccion")
+    usuario = SimpleNamespace(
+        activo=True, rol=RolUsuario.CHOFER, empresa_id=uuid4() if con_empresa else None
+    )
+    db = SimpleNamespace(get=lambda modelo, usuario_id: usuario)
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    token = crear_token_acceso(uuid4(), usuario.rol.value, usuario.empresa_id)
+
+    with TestClient(app) as https:
+        https.cookies.set("token_acceso", token)
+        respuesta = https.post("/api/v1/optimizar", json={})
+    assert respuesta.status_code == estado
 
 
 def test_cors_y_cookie_segura(client, monkeypatch):

@@ -19,7 +19,6 @@ from services.limites import LimiteVentana
 
 _limite_login = LimiteVentana(30, 60)
 _limite_registro = LimiteVentana(20, 60)
-_limite_optimizacion = LimiteVentana(30, 60)
 
 app = FastAPI(
     title="API de Optimización de Rutas - Gran Mendoza",
@@ -58,8 +57,6 @@ async def proteger_api(request: Request, call_next) -> Response:
             or ruta == "/api/v1/auth/google/completar-registro"
         ):
             limite = _limite_registro
-        elif ruta == "/api/v1/optimizar":
-            limite = _limite_optimizacion
         if limite and not limite.permitir("global"):
             return Response(
                 status_code=429, headers={"Retry-After": "60", "Cache-Control": "no-store"}
